@@ -15,10 +15,7 @@ public sealed class CreateInvoiceCommandHandler(IApplicationDbContext dbContext)
         CancellationToken cancellationToken)
     {
         var idempotencyKey = request.IdempotencyKey.Trim();
-        var existing = await FindByIdempotencyKeyAsync(idempotencyKey, cancellationToken);
-        if (existing is not null)
-            return existing;
-
+       
         var issueDate = DateTime.SpecifyKind(request.IssueDate, DateTimeKind.Utc);
         var invoice = new Invoice
         {
@@ -82,18 +79,7 @@ public sealed class CreateInvoiceCommandHandler(IApplicationDbContext dbContext)
         }
         catch (DbUpdateException)
         {
-            var concurrentDuplicate = await FindByIdempotencyKeyAsync(idempotencyKey, cancellationToken);
-            if (concurrentDuplicate is not null)
-                return concurrentDuplicate;
-
             throw;
         }
     }
-
-    private Task<InvoiceDto?> FindByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken) =>
-        dbContext.Invoices
-            .AsNoTracking()
-            .Where(invoice => invoice.IdempotencyKey == idempotencyKey)
-            .Select(InvoiceMappings.ToDtoExpression)
-            .SingleOrDefaultAsync(cancellationToken);
 }
