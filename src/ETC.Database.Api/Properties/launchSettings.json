@@ -1,0 +1,13 @@
+{
+  "profiles": {
+    "ETC.Database.Api": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "applicationUrl": "http://10.3.80.121:5080",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "launchUrl": "swagger"
+    }
+  }
+}

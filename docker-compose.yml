@@ -1,0 +1,74 @@
+services:
+  redis:
+    image: redis:7.4-alpine
+    container_name: etc-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres-master:
+    image: postgres:17-alpine
+    container_name: etc-postgres-master
+    environment:
+      POSTGRES_DB: master_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: dev-password
+    ports:
+      - "5432:5432"
+    volumes:
+      - master_data:/var/lib/postgresql/data
+      - ./deploy/postgres/master-init.sql:/docker-entrypoint-initdb.d/01-master-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d master_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres-tenant-001:
+    image: postgres:17-alpine
+    container_name: etc-postgres-tenant-001
+    environment:
+      POSTGRES_DB: tenant_001
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: dev-password
+    ports:
+      - "5433:5432"
+    volumes:
+      - tenant_001_data:/var/lib/postgresql/data
+      - ./deploy/postgres/tenant-init.sql:/docker-entrypoint-initdb.d/01-tenant-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d tenant_001"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres-tenant-002:
+    image: postgres:17-alpine
+    container_name: etc-postgres-tenant-002
+    environment:
+      POSTGRES_DB: tenant_002
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: dev-password
+    ports:
+      - "5434:5432"
+    volumes:
+      - tenant_002_data:/var/lib/postgresql/data
+      - ./deploy/postgres/tenant-init.sql:/docker-entrypoint-initdb.d/01-tenant-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d tenant_002"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  redis_data:
+  master_data:
+  tenant_001_data:
+  tenant_002_data:

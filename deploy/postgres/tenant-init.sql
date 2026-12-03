@@ -1,0 +1,6 @@
+-- Tenant databases are created by the PostgreSQL container.
+-- The application schema is managed by EF Core migrations:
+--   dotnet ef database update --project src/ETC.Database.Infrastructure \
+--     --startup-project src/ETC.Database.Api --context AppDbContext
+-- The initial migration uses CREATE TABLE IF NOT EXISTS so it also tolerates
+-- databases initialized by the previous demo version.

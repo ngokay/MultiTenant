@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/ETC.Database.Domain/ETC.Database.Domain.csproj" />
+    <ProjectReference Include="../../src/ETC.Database.Application/ETC.Database.Application.csproj" />
+    <ProjectReference Include="../../src/ETC.Database.Infrastructure/ETC.Database.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>
