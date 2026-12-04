@@ -9,17 +9,16 @@ using StackExchange.Redis;
 namespace ETC.Database.Infrastructure.Cache;
 
 public sealed class RedisTenantDatabaseCache(
-    IConnectionMultiplexer multiplexer,
-    IOptions<DatabaseCoreOptions> options) : ITenantDatabaseCache
+    IRedisConnectionAccessor connectionAccessor,
+    IOptionsMonitor<DatabaseCoreOptions> options) : ITenantDatabaseCache
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private readonly StackExchange.Redis.IDatabase _database = multiplexer.GetDatabase();
-    private readonly string _keyPrefix = options.Value.RedisKeyPrefix.TrimEnd(':');
 
     public async Task<TenantDatabaseConfiguration?> GetAsync(string tenantCode, TenantConfigurationSource source, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var value = await _database.StringGetAsync(GetKey(tenantCode, source)).ConfigureAwait(false);
+        using var connection = connectionAccessor.Acquire();
+        var value = await connection.Database.StringGetAsync(GetKey(tenantCode, source)).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return value.IsNullOrEmpty ? null : JsonSerializer.Deserialize<TenantDatabaseConfiguration>((string)value!, JsonOptions);
     }
@@ -28,14 +27,16 @@ public sealed class RedisTenantDatabaseCache(
     {
         cancellationToken.ThrowIfCancellationRequested();
         var json = JsonSerializer.Serialize(configuration, JsonOptions);
-        await _database.StringSetAsync(GetKey(configuration.TenantCode, source), json, timeToLive).ConfigureAwait(false);
+        using var connection = connectionAccessor.Acquire();
+        await connection.Database.StringSetAsync(GetKey(configuration.TenantCode, source), json, timeToLive).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
     }
 
     public async Task RemoveAsync(string tenantCode, TenantConfigurationSource source, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await _database.KeyDeleteAsync(GetKey(tenantCode, source)).ConfigureAwait(false);
+        using var connection = connectionAccessor.Acquire();
+        await connection.Database.KeyDeleteAsync(GetKey(tenantCode, source)).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
     }
 
@@ -43,5 +44,5 @@ public sealed class RedisTenantDatabaseCache(
         $"{keyPrefix.TrimEnd(':')}:{source.ToString().ToLowerInvariant()}:{TenantCodeNormalizer.Normalize(tenantCode)}";
 
     private RedisKey GetKey(string tenantCode, TenantConfigurationSource source) =>
-        CreateKey(_keyPrefix, tenantCode, source);
+        CreateKey(options.CurrentValue.RedisKeyPrefix, tenantCode, source);
 }

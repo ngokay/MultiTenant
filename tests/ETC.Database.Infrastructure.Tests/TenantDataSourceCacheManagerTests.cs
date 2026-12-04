@@ -10,7 +10,7 @@ namespace ETC.Database.Infrastructure.Tests;
 public sealed class TenantDataSourceCacheManagerTests
 {
     private static TenantDataSourceCacheManager CreateManager(int maximumDataSources = 10) =>
-        new(Options.Create(new DatabaseCoreOptions
+        new(new StaticOptionsMonitor<DatabaseCoreOptions>(new DatabaseCoreOptions
         {
             MaximumDataSources = maximumDataSources,
             MaximumPoolSize = 5,
@@ -75,7 +75,7 @@ public sealed class TenantDataSourceCacheManagerTests
     [Fact]
     public async Task Evicted_pool_keeps_version_watermark_and_rejects_stale_configuration()
     {
-        await using var manager = new TenantDataSourceCacheManager(Options.Create(new DatabaseCoreOptions
+        await using var manager = new TenantDataSourceCacheManager(new StaticOptionsMonitor<DatabaseCoreOptions>(new DatabaseCoreOptions
         {
             MaximumDataSources = 2,
             MaximumPoolSize = 5,
@@ -113,5 +113,12 @@ public sealed class TenantDataSourceCacheManagerTests
         Assert.Equal(1, afterRelease.DataSourceCount);
         Assert.Equal(0, afterRelease.RetiringDataSourceCount);
         await newLease.DisposeAsync();
+    }
+
+    private sealed class StaticOptionsMonitor<T>(T value) : IOptionsMonitor<T>
+    {
+        public T CurrentValue => value;
+        public T Get(string? name) => value;
+        public IDisposable? OnChange(Action<T, string?> listener) => null;
     }
 }

@@ -19,16 +19,16 @@ public sealed class TenantDataSourceCacheManager : ITenantDataSourceManager, IAs
     private readonly Dictionary<string, Entry> _active = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<Entry> _all = [];
     private readonly Dictionary<string, long> _minimumVersions = new(StringComparer.OrdinalIgnoreCase);
-    private readonly DatabaseCoreOptions _options;
+    private readonly IOptionsMonitor<DatabaseCoreOptions> _options;
     private readonly ILogger<TenantDataSourceCacheManager> _logger;
     private TaskCompletionSource<bool> _capacityChanged = NewSignal();
     private bool _disposed;
 
     public TenantDataSourceCacheManager(
-        IOptions<DatabaseCoreOptions> options,
+        IOptionsMonitor<DatabaseCoreOptions> options,
         ILogger<TenantDataSourceCacheManager> logger)
     {
-        _options = options.Value;
+        _options = options;
         _logger = logger;
     }
 
@@ -44,6 +44,8 @@ public sealed class TenantDataSourceCacheManager : ITenantDataSourceManager, IAs
             if (!_active.TryGetValue(TenantCodeNormalizer.Normalize(tenantCode), out var entry))
                 return null;
             if (entry.ValidUntilUtc <= DateTimeOffset.UtcNow)
+                return null;
+            if (entry.PoolSettingsFingerprint != CreatePoolSettingsFingerprint(_options.CurrentValue))
                 return null;
 
             entry.LeaseCount++;
@@ -67,7 +69,9 @@ public sealed class TenantDataSourceCacheManager : ITenantDataSourceManager, IAs
 
         var tenantCode = TenantCodeNormalizer.Normalize(configuration.TenantCode);
         var fingerprint = CreateFingerprint(configuration.ConnectionString);
-        var deadline = DateTimeOffset.UtcNow + _options.CapacityWaitTimeout;
+        var currentOptions = _options.CurrentValue;
+        var deadline = DateTimeOffset.UtcNow + currentOptions.CapacityWaitTimeout;
+        var poolSettingsFingerprint = CreatePoolSettingsFingerprint(currentOptions);
 
         while (true)
         {
@@ -100,10 +104,18 @@ public sealed class TenantDataSourceCacheManager : ITenantDataSourceManager, IAs
                         if (!string.Equals(existing.Fingerprint, fingerprint, StringComparison.Ordinal))
                             throw new TenantDatabaseVersionConflictException(tenantCode, existing.Version, configuration.Version);
 
-                        existing.ValidUntilUtc = DateTimeOffset.UtcNow + localCacheValidity;
-                        existing.LastUsedUtc = DateTimeOffset.UtcNow;
-                        existing.LeaseCount++;
-                        acquired = new DataSourceLease(this, existing, touchLastUsed: true);
+                        if (existing.PoolSettingsFingerprint == poolSettingsFingerprint)
+                        {
+                            existing.ValidUntilUtc = DateTimeOffset.UtcNow + localCacheValidity;
+                            existing.LastUsedUtc = DateTimeOffset.UtcNow;
+                            existing.LeaseCount++;
+                            acquired = new DataSourceLease(this, existing, touchLastUsed: true);
+                        }
+                        else
+                        {
+                            _active.Remove(tenantCode);
+                            RetireEntry(existing, toDispose);
+                        }
                     }
                     else
                     {
@@ -114,35 +126,39 @@ public sealed class TenantDataSourceCacheManager : ITenantDataSourceManager, IAs
 
                 if (acquired is null)
                 {
-                    if (_all.Count >= _options.MaximumDataSources)
+                    if (_all.Count >= currentOptions.MaximumDataSources)
                     {
-                        var victim = _all
-                            .Where(static entry => entry.LeaseCount == 0)
-                            .OrderBy(static entry => entry.LastUsedUtc)
-                            .FirstOrDefault();
-
-                        if (victim is not null)
+                        while (_all.Count >= currentOptions.MaximumDataSources)
                         {
+                            var victim = _all
+                                .Where(static entry => entry.LeaseCount == 0)
+                                .OrderBy(static entry => entry.LastUsedUtc)
+                                .FirstOrDefault();
+
+                            if (victim is null)
+                                break;
+
                             if (_active.TryGetValue(victim.TenantCode, out var activeEntry) && ReferenceEquals(activeEntry, victim))
                                 _active.Remove(victim.TenantCode);
                             RetireEntry(victim, toDispose);
                         }
                     }
 
-                    if (_all.Count < _options.MaximumDataSources)
+                    if (_all.Count < currentOptions.MaximumDataSources)
                     {
                         var builder = new NpgsqlConnectionStringBuilder(configuration.ConnectionString)
                         {
                             Pooling = true,
-                            MinPoolSize = _options.MinimumPoolSize,
-                            MaxPoolSize = _options.MaximumPoolSize,
-                            Timeout = _options.ConnectionTimeoutSeconds
+                            MinPoolSize = currentOptions.MinimumPoolSize,
+                            MaxPoolSize = currentOptions.MaximumPoolSize,
+                            Timeout = currentOptions.ConnectionTimeoutSeconds
                         };
                         var dataSource = new NpgsqlDataSourceBuilder(builder.ConnectionString).Build();
                         var entry = new Entry(
                             tenantCode,
                             configuration.Version,
                             fingerprint,
+                            poolSettingsFingerprint,
                             dataSource,
                             DateTimeOffset.UtcNow + localCacheValidity);
                         entry.LeaseCount = 1;
@@ -170,7 +186,7 @@ public sealed class TenantDataSourceCacheManager : ITenantDataSourceManager, IAs
 
             var remaining = deadline - DateTimeOffset.UtcNow;
             if (remaining <= TimeSpan.Zero)
-                throw new DataSourceCapacityExceededException(_options.MaximumDataSources, _options.CapacityWaitTimeout);
+                throw new DataSourceCapacityExceededException(currentOptions.MaximumDataSources, currentOptions.CapacityWaitTimeout);
 
             try
             {
@@ -178,7 +194,7 @@ public sealed class TenantDataSourceCacheManager : ITenantDataSourceManager, IAs
             }
             catch (TimeoutException)
             {
-                throw new DataSourceCapacityExceededException(_options.MaximumDataSources, _options.CapacityWaitTimeout);
+                throw new DataSourceCapacityExceededException(currentOptions.MaximumDataSources, currentOptions.CapacityWaitTimeout);
             }
         }
     }
@@ -208,7 +224,7 @@ public sealed class TenantDataSourceCacheManager : ITenantDataSourceManager, IAs
 
     public async ValueTask EvictIdleAsync(CancellationToken cancellationToken)
     {
-        var cutoff = DateTimeOffset.UtcNow - _options.IdleTimeout;
+        var cutoff = DateTimeOffset.UtcNow - _options.CurrentValue.IdleTimeout;
         var toDispose = new List<NpgsqlDataSource>();
         await _gate.WaitAsync(cancellationToken);
         try
@@ -364,6 +380,9 @@ public sealed class TenantDataSourceCacheManager : ITenantDataSourceManager, IAs
         return Convert.ToHexString(bytes);
     }
 
+    private static string CreatePoolSettingsFingerprint(DatabaseCoreOptions options) =>
+        $"{options.MinimumPoolSize}:{options.MaximumPoolSize}:{options.ConnectionTimeoutSeconds}";
+
     public async ValueTask DisposeAsync()
     {
         var toDispose = new List<NpgsqlDataSource>();
@@ -395,12 +414,14 @@ public sealed class TenantDataSourceCacheManager : ITenantDataSourceManager, IAs
         string tenantCode,
         long version,
         string fingerprint,
+        string poolSettingsFingerprint,
         NpgsqlDataSource dataSource,
         DateTimeOffset validUntilUtc)
     {
         public string TenantCode { get; } = tenantCode;
         public long Version { get; } = version;
         public string Fingerprint { get; } = fingerprint;
+        public string PoolSettingsFingerprint { get; } = poolSettingsFingerprint;
         public NpgsqlDataSource DataSource { get; } = dataSource;
         public DateTimeOffset ValidUntilUtc { get; set; } = validUntilUtc;
         public DateTimeOffset LastUsedUtc { get; set; } = DateTimeOffset.UtcNow;

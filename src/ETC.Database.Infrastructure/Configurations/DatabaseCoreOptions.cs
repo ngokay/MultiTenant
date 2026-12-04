@@ -1,3 +1,6 @@
+using Npgsql;
+using StackExchange.Redis;
+
 namespace ETC.Database.Infrastructure.Configurations;
 
 public sealed class DatabaseCoreOptions
@@ -23,12 +26,28 @@ public sealed class DatabaseCoreOptions
         !string.IsNullOrWhiteSpace(RedisKeyPrefix) &&
         (!string.IsNullOrWhiteSpace(MasterConnectionString) || Vault.IsValid()) &&
         Vault.IsValidWhenConfigured() &&
+        AreConnectionStringsValid() &&
         MaximumDataSources > 0 && MaximumPoolSize > 0 &&
         MinimumPoolSize >= 0 && MinimumPoolSize <= MaximumPoolSize &&
         ConnectionTimeoutSeconds > 0 && CommandTimeoutSeconds > 0 &&
         IdleTimeout > TimeSpan.Zero && EvictionInterval > TimeSpan.Zero &&
         CapacityWaitTimeout > TimeSpan.Zero && HealthCheckInterval > TimeSpan.Zero &&
         HealthCheckConcurrency > 0 && RedisConnectTimeoutMilliseconds > 0;
+
+    private bool AreConnectionStringsValid()
+    {
+        try
+        {
+            _ = ConfigurationOptions.Parse(RedisConnectionString);
+            if (!string.IsNullOrWhiteSpace(MasterConnectionString))
+                _ = new NpgsqlConnectionStringBuilder(MasterConnectionString);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 }
 
 public sealed class VaultConfigurationOptions

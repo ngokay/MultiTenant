@@ -1,18 +1,19 @@
 using ETC.Database.Application.Abstractions;
+using ETC.Database.Infrastructure.Cache;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
-using StackExchange.Redis;
 
 namespace ETC.Database.Infrastructure.Health;
 
 public sealed class TenantDatabaseCoreHealthCheck(
-    IConnectionMultiplexer redis,
+    IRedisConnectionAccessor redis,
     ITenantDataSourceManager dataSourceManager) : IHealthCheck
 {
     public async Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context,
         CancellationToken cancellationToken = default)
     {
-        if (!redis.IsConnected)
+        using var connection = redis.Acquire();
+        if (!connection.Multiplexer.IsConnected)
             return HealthCheckResult.Unhealthy("Redis is not connected.");
 
         var statistics = await dataSourceManager.GetStatisticsAsync(cancellationToken);

@@ -39,7 +39,7 @@ ETC.Database.Api
 |---|---|
 | `ETC.Database.Domain` | Kiểu cấu hình tenant dùng chung như `TenantDatabaseConfiguration`; không tham chiếu VaultSharp. |
 | `ETC.Database.Application` | Hợp đồng nguồn cấu hình `ITenantDatabaseConfigurationProvider` và resolution/cache flow; không biết API Vault. |
-| `ETC.Database.Vault` | Tạo client VaultSharp, xác thực, đọc KV v2 theo mount/path, deserialize generic theo `T` do caller truyền vào, validate cấu hình Vault. |
+| `ETC.Database.Vault` | Tạo client VaultSharp, đọc KV v2 theo mount/path, deserialize generic theo `T`, đồng thời cung cấp configuration provider và refresh service cho application settings. |
 | `ETC.Database.Infrastructure` | Adapter `VaultTenantDatabaseRepository` chuyển kết quả từ library sang `ITenantDatabaseConfigurationProvider`; điều phối Redis, fallback policy, version và pool. |
 | `ETC.Database.Api` | Composition root: bind config, đăng ký services, chọn Vault hay Master catalog. Không chứa token trong code. |
 
@@ -140,4 +140,4 @@ Không đưa `Token`, AppRole Secret ID, client certificate key hoặc Kubernete
 
 ## 10. Kết luận và trạng thái triển khai
 
-Thiết kế đã được hiện thực hóa theo hướng tạo class library `ETC.Database.Vault` chỉ phụ trách VaultSharp/KV v2, còn `ETC.Database.Infrastructure` giữ adapter tenant và pipeline Redis/cache/pool hiện có. Domain/Application không tham chiếu VaultSharp. Build solution Release đã thành công; cần xác nhận auth method production, token renewal, outage behavior và bảo vệ connection string trong Redis trước khi triển khai production.
+Thiết kế đã được hiện thực hóa theo hướng class library `ETC.Database.Vault` sở hữu VaultSharp/KV v2, application configuration provider và refresh service; `ETC.Database.Infrastructure` giữ adapter tenant và pipeline Redis/cache/pool hiện có. Domain/Application không tham chiếu VaultSharp. Build solution Release đã thành công; cần xác nhận auth method production, token renewal, outage behavior và bảo vệ connection string trong Redis trước khi triển khai production.

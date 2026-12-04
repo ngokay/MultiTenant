@@ -8,16 +8,16 @@ namespace ETC.Database.Infrastructure.Cache;
 
 public sealed class TenantDataSourceEvictionService(
     ITenantDataSourceManager manager,
-    IOptions<DatabaseCoreOptions> options,
+    IOptionsMonitor<DatabaseCoreOptions> options,
     ILogger<TenantDataSourceEvictionService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(options.Value.EvictionInterval);
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+        while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
+                await Task.Delay(options.CurrentValue.EvictionInterval, stoppingToken);
                 await manager.EvictIdleAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

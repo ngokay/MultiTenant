@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ETC.Database.Vault;
 
@@ -11,8 +12,8 @@ public static class VaultServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
-        services.AddSingleton(options);
-        services.AddSingleton<IVaultSecretReader, VaultSharpSecretReader>();
+        services.TryAddSingleton(options);
+        services.TryAddSingleton<IVaultSecretReader, VaultSharpSecretReader>();
         return services;
     }
 }

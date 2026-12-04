@@ -3,7 +3,7 @@ using VaultSharp.V1.AuthMethods.Token;
 
 namespace ETC.Database.Vault;
 
-internal sealed class VaultSharpSecretReader : IVaultSecretReader
+public sealed class VaultSharpSecretReader : IVaultSecretReader
 {
     private readonly VaultClientOptions _options;
     private readonly Lazy<IVaultClient> _client;

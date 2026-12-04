@@ -1,11 +1,15 @@
 namespace ETC.Database.Vault;
 
-/// <summary>Connection and token authentication settings for HashiCorp Vault.</summary>
+/// <summary>Vault bootstrap, tenant path and application configuration settings.</summary>
 public sealed class VaultClientOptions
 {
     public string Address { get; set; } = string.Empty;
     public string Token { get; set; } = string.Empty;
     public string KvMount { get; set; } = "secret";
+    public string PathPrefix { get; set; } = string.Empty;
+    public bool LoadApplicationConfig { get; set; }
+    public string ConfigurationPath { get; set; } = "DatabaseCore";
+    public int ConfigurationRefreshIntervalSeconds { get; set; } = 30;
 
     public bool IsValid()
     {
@@ -14,8 +18,14 @@ public sealed class VaultClientOptions
             string.IsNullOrWhiteSpace(Token))
             return false;
 
-        return IsSafePath(KvMount);
+        return IsSafePath(KvMount) &&
+               IsSafeOptionalPath(PathPrefix) &&
+               IsSafePath(ConfigurationPath) &&
+               (!LoadApplicationConfig || ConfigurationRefreshIntervalSeconds > 0);
     }
+
+    private static bool IsSafeOptionalPath(string path) =>
+        string.IsNullOrWhiteSpace(path) || IsSafePath(path);
 
     private static bool IsSafePath(string path) =>
         !string.IsNullOrWhiteSpace(path) &&

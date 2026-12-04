@@ -3,11 +3,26 @@ using ETC.Database.Application.DependencyInjection;
 using ETC.Database.Infrastructure.Persistence;
 using ETC.Database.Api.Middleware;
 using ETC.Database.Infrastructure.DependencyInjection;
+using ETC.Database.Infrastructure.Configurations;
+using ETC.Database.Vault;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.OpenApi;
+using Microsoft.Extensions.Configuration;
 using System.Reflection;
 
 var builder = WebApplication.CreateBuilder(args);
+
+var vaultOptions = builder.Configuration.GetSection("DatabaseCore:Vault").Get<VaultClientOptions>()
+    ?? new VaultClientOptions();
+if (vaultOptions.LoadApplicationConfig)
+{
+    await builder.Configuration.AddVaultApplicationConfigurationAsync<DatabaseCoreOptions>(
+        builder.Services,
+        vaultOptions,
+        vaultOptions.ConfigurationPath,
+        TimeSpan.FromSeconds(vaultOptions.ConfigurationRefreshIntervalSeconds),
+        static options => options.IsValid());
+}
 
 builder.Services.AddControllers();
 builder.Services.Configure<Microsoft.AspNetCore.Mvc.MvcOptions>(options =>

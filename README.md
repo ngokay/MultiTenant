@@ -225,6 +225,8 @@ A local data source entry is revalidated against Redis after `LocalDataSourceCac
 
 The selected configuration source is read when the tenant resolution service starts. Restart the API after changing `UseVault`. The selected source must have valid settings: `DatabaseCore:Vault` when enabled, or `DatabaseCore:MasterConnectionString` when disabled.
 
+Application-wide `DatabaseCore` settings are loaded from Vault KV v2 at startup and polled every 30 seconds by default. Set the Vault bootstrap address and token through environment/deployment secrets; the token cannot be loaded from the Vault it authenticates to. The default secret path is `kv/DatabaseCore`, whose secret data can contain the `DatabaseCore` fields directly. See [Vault application config runbook](docs/vault-application-config.md) for the JSON schema, bootstrap settings, and hot-reload behavior.
+
 To enable Vault mode, provide `DatabaseCore:Vault:Address` and `DatabaseCore:Vault:Token` through deployment configuration/secrets; do not put a Vault token in committed appsettings. In PowerShell, for example:
 
 ```powershell

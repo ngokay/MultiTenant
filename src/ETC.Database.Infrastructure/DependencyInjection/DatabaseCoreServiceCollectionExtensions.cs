@@ -16,7 +16,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Npgsql;
-using StackExchange.Redis;
 
 namespace ETC.Database.Infrastructure.DependencyInjection;
 
@@ -35,15 +34,7 @@ public static class DatabaseCoreServiceCollectionExtensions
                 "TenantDatabaseResolution configuration is invalid for the selected tenant configuration source.")
             .ValidateOnStart();
 
-        services.AddSingleton<IConnectionMultiplexer>(serviceProvider =>
-        {
-            var options = serviceProvider.GetRequiredService<IOptions<DatabaseCoreOptions>>().Value;
-            var redisOptions = ConfigurationOptions.Parse(options.RedisConnectionString);
-            redisOptions.AbortOnConnectFail = false;
-            redisOptions.ConnectTimeout = options.RedisConnectTimeoutMilliseconds;
-            redisOptions.AsyncTimeout = Math.Max(redisOptions.AsyncTimeout, options.RedisConnectTimeoutMilliseconds);
-            return ConnectionMultiplexer.Connect(redisOptions);
-        });
+        services.AddSingleton<IRedisConnectionAccessor, RedisConnectionAccessor>();
 
         services.AddSingleton<ITenantDatabaseCache, RedisTenantDatabaseCache>();
         services.AddSingleton<ITenantDatabaseConfigurationProvider, MasterTenantDatabaseRepository>();
@@ -79,7 +70,7 @@ public static class DatabaseCoreServiceCollectionExtensions
         services.AddDbContext<TContext>((serviceProvider, dbOptions) =>
         {
             var currentTenant = serviceProvider.GetRequiredService<CurrentTenantDatabase>();
-            var databaseOptions = serviceProvider.GetRequiredService<IOptions<DatabaseCoreOptions>>().Value;
+            var databaseOptions = serviceProvider.GetRequiredService<IOptionsMonitor<DatabaseCoreOptions>>().CurrentValue;
             dbOptions.UseNpgsql(currentTenant.DataSource, npgsql =>
             {
                 npgsql.CommandTimeout(databaseOptions.CommandTimeoutSeconds);

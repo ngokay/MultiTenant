@@ -8,18 +8,18 @@ namespace ETC.Database.Infrastructure.Health;
 
 public sealed class TenantDatabaseHealthMonitor(
     ITenantDataSourceManager dataSourceManager,
-    IOptions<DatabaseCoreOptions> options,
+    IOptionsMonitor<DatabaseCoreOptions> options,
     ILogger<TenantDatabaseHealthMonitor> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(options.Value.HealthCheckInterval);
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+        while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
+                await Task.Delay(options.CurrentValue.HealthCheckInterval, stoppingToken);
                 var results = await dataSourceManager.CheckActiveHealthAsync(
-                    options.Value.HealthCheckConcurrency,
+                    options.CurrentValue.HealthCheckConcurrency,
                     stoppingToken);
 
                 foreach (var result in results.Where(static result => !result.IsHealthy))
