@@ -8,6 +8,7 @@ using ETC.Database.Infrastructure.Health;
 using ETC.Database.Infrastructure.Http;
 using ETC.Database.Infrastructure.Tenancy;
 using ETC.Database.Infrastructure.Vault;
+using ETC.Database.Vault;
 using ETC.Database.Domain.Configurations;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -46,7 +47,8 @@ public static class DatabaseCoreServiceCollectionExtensions
 
         services.AddSingleton<ITenantDatabaseCache, RedisTenantDatabaseCache>();
         services.AddSingleton<ITenantDatabaseConfigurationProvider, MasterTenantDatabaseRepository>();
-        services.AddCommonHttpClient();
+        var vaultOptions = configuration.GetSection("DatabaseCore:Vault").Get<VaultClientOptions>() ?? new VaultClientOptions();
+        services.AddVaultSharpSecretReader(vaultOptions);
         services.AddSingleton<ITenantDatabaseConfigurationProvider, VaultTenantDatabaseRepository>();
         services.AddSingleton<ITenantDataSourceManager, TenantDataSourceCacheManager>();
         services.AddSingleton<ITenantDatabaseResolutionService, TenantDatabaseResolutionService>();

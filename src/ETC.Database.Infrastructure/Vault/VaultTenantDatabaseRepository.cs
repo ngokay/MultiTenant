@@ -1,95 +1,52 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using ETC.Database.Application.Abstractions;
 using ETC.Database.Domain.Configurations;
 using ETC.Database.Infrastructure.Configurations;
+using ETC.Database.Vault;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace ETC.Database.Infrastructure.Vault;
 
-/// <summary>Reads tenant connection metadata from a HashiCorp Vault KV v2 secret.</summary>
+/// <summary>Adapts the Vault class library to the tenant configuration provider contract.</summary>
 public sealed class VaultTenantDatabaseRepository(
-    IHttpClientService httpClientService,
+    IVaultSecretReader secretReader,
     IOptionsMonitor<DatabaseCoreOptions> options,
     ILogger<VaultTenantDatabaseRepository> logger) : ITenantDatabaseConfigurationProvider
 {
-    private static readonly JsonSerializerOptions SecretJsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        NumberHandling = JsonNumberHandling.AllowReadingFromString,
-        Converters = { new StringBooleanJsonConverter() }
-    };
-
-    public const string HttpClientName = nameof(VaultTenantDatabaseRepository);
-
     public TenantConfigurationSource Source => TenantConfigurationSource.Vault;
 
     public async Task<TenantDatabaseConfiguration?> GetAsync(
         string tenantCode,
         CancellationToken cancellationToken)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tenantCode);
+
         var vault = options.CurrentValue.Vault;
-        if (!vault.IsValid())
-            throw new InvalidOperationException("Vault configuration is invalid.");
+        var secretPath = BuildSecretPath(vault.PathPrefix, tenantCode);
+        logger.LogDebug("Fetching Vault tenant database configuration for {TenantCode} at path {VaultPath}.", tenantCode, secretPath);
 
-        var address = vault.Address.TrimEnd('/');
-        var mountPath = EscapePath(vault.KvMount);
-        var secretPath = EscapePath($"/{tenantCode}");
-        var vaultSecretPath = $"{mountPath}/data/{secretPath}";
-        var requestUri = $"{address}/v1/{vaultSecretPath}";
-
-        logger.LogDebug(
-            "Fetching Vault tenant database configuration for {TenantCode} at path {VaultPath}.",
-            tenantCode,
-            vaultSecretPath);
-
-        using var request = new HttpRequestMessage(HttpMethod.Get, requestUri);
-        request.Headers.TryAddWithoutValidation("X-Vault-Token", vault.Token);
-
-        using var response = await httpClientService.SendAsync(
-            request,
-            HttpClientName,
-            HttpCompletionOption.ResponseHeadersRead,
-            cancellationToken);
-
-        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        var secret = await secretReader.ReadTenantSecretAsync<TenantDatabaseVaultSecret>(secretPath, cancellationToken);
+        if (secret is null)
         {
-            logger.LogWarning(
-                "Vault secret for tenant {TenantCode} was not found at path {VaultPath}.",
-                tenantCode,
-                vaultSecretPath);
+            logger.LogWarning("Vault secret for tenant {TenantCode} was not found at path {VaultPath}.", tenantCode, secretPath);
             return null;
         }
 
-        response.EnsureSuccessStatusCode();
-
-        var responseContent = await response.Content.ReadAsStringAsync(cancellationToken);
-        var vaultResponse = JsonSerializer.Deserialize<VaultKvResponse>(responseContent, SecretJsonOptions);
-        var configuration = vaultResponse?.Data?.Data;
-        if (configuration is null || string.IsNullOrWhiteSpace(configuration.ConnectionString))
-        {
-            logger.LogError(
-                "Vault tenant secret for {TenantCode} at path {VaultPath} is missing connectionString.",
-                tenantCode,
-                vaultSecretPath);
+        if (string.IsNullOrWhiteSpace(secret.ConnectionString))
             throw new InvalidOperationException("Vault tenant secret must include connectionString.");
-        }
-
-        if (configuration.Version < 1)
-        {
-            logger.LogError(
-                "Vault tenant secret for {TenantCode} at path {VaultPath} has invalid version.",
-                tenantCode,
-                vaultSecretPath);
+        if (secret.Version < 1)
             throw new InvalidOperationException("Vault tenant secret must include a positive version.");
-        }
 
-        configuration = configuration with
-        {
-            TenantCode = string.IsNullOrWhiteSpace(configuration.TenantCode) ? tenantCode : configuration.TenantCode,
-            UpdatedAt = configuration.UpdatedAt == default ? DateTimeOffset.UtcNow : configuration.UpdatedAt
-        };
+        var resolvedTenantCode = string.IsNullOrWhiteSpace(secret.TenantCode) ? tenantCode : secret.TenantCode;
+        if (!string.Equals(resolvedTenantCode, tenantCode, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Vault tenant secret belongs to a different tenant code.");
+
+        var configuration = new TenantDatabaseConfiguration(
+            resolvedTenantCode,
+            secret.ConnectionString,
+            secret.Version,
+            secret.IsActive,
+            secret.UpdatedAt ?? DateTimeOffset.UtcNow);
 
         logger.LogDebug(
             "Loaded Vault configuration for tenant {TenantCode} (version {Version}, active: {IsActive}).",
@@ -100,28 +57,16 @@ public sealed class VaultTenantDatabaseRepository(
         return configuration;
     }
 
-    private static string EscapePath(string path) =>
-        string.Join('/', path.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
-
-    private sealed record VaultKvResponse(VaultKvData? Data);
-
-    private sealed record VaultKvData(TenantDatabaseConfiguration? Data);
-
-    private sealed class StringBooleanJsonConverter : JsonConverter<bool>
+    private static string BuildSecretPath(string pathPrefix, string tenantCode)
     {
-        public override bool Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        {
-            if (reader.TokenType is JsonTokenType.True or JsonTokenType.False)
-                return reader.GetBoolean();
+        var prefixSegments = string.IsNullOrWhiteSpace(pathPrefix)
+            ? Array.Empty<string>()
+            : pathPrefix.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var segments = prefixSegments.Append(tenantCode);
 
-            if (reader.TokenType == JsonTokenType.String &&
-                bool.TryParse(reader.GetString(), out var value))
-                return value;
+        if (segments.Any(segment => segment is "." or ".." || segment.Contains('/')))
+            throw new InvalidOperationException("Vault secret path contains an invalid segment.");
 
-            throw new JsonException("Vault isActive must be a boolean or a boolean string.");
-        }
-
-        public override void Write(Utf8JsonWriter writer, bool value, JsonSerializerOptions options) =>
-            writer.WriteBooleanValue(value);
+        return string.Join('/', segments);
     }
 }

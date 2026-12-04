@@ -219,11 +219,20 @@ A local data source entry is revalidated against Redis after `LocalDataSourceCac
 | `DatabaseCore:CapacityWaitTimeout` | 5 seconds | Maximum wait when all pool slots are leased |
 | `DatabaseCore:HealthCheckInterval` | 1 minute | Background `SELECT 1` interval for active tenant pools |
 | `DatabaseCore:HealthCheckConcurrency` | 10 | Maximum parallel tenant DB health probes |
-| `TenantDatabaseResolution:UseVault` | `false` | `true` reads tenant config from Vault; `false` reads from the Master PostgreSQL catalog |
+| `TenantDatabaseResolution:UseVault` | `false` | `true` reads tenant config from VaultSharp/KV v2; `false` reads from the Master PostgreSQL catalog |
 | `TenantDatabaseResolution:RedisCacheExpiration` | 2 minutes | Redis catalog entry TTL |
 | `TenantDatabaseResolution:LocalDataSourceCacheValidity` | 1 minute | How long a local tenant resolution can bypass Redis |
 
 The selected configuration source is read when the tenant resolution service starts. Restart the API after changing `UseVault`. The selected source must have valid settings: `DatabaseCore:Vault` when enabled, or `DatabaseCore:MasterConnectionString` when disabled.
+
+To enable Vault mode, provide `DatabaseCore:Vault:Address` and `DatabaseCore:Vault:Token` through deployment configuration/secrets; do not put a Vault token in committed appsettings. In PowerShell, for example:
+
+```powershell
+$env:DatabaseCore__Vault__Address = "https://vault.example.internal"
+$env:DatabaseCore__Vault__Token = "<injected-token>"
+```
+
+Configure `KvMount` and optional `PathPrefix` as well. `ETC.Database.Vault` reads KV v2 data containing `connectionString` and a positive, monotonically increasing application `version`. See [design notes](docs/design-notes.md) for path and token-lifetime behavior.
 
 Pool capacity is per process. For example, 3 API replicas × 100 tenant pools × 30 connections is a theoretical upper bound of 9,000 tenant connections. Set these values based on PostgreSQL `max_connections`, tenant activity, and replica count.
 

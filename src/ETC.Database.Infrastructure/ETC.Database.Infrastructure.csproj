@@ -3,6 +3,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../ETC.Database.Domain/ETC.Database.Domain.csproj" />
     <ProjectReference Include="../ETC.Database.Application/ETC.Database.Application.csproj" />
+    <ProjectReference Include="../ETC.Database.Vault/ETC.Database.Vault.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

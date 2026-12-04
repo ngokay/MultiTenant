@@ -36,12 +36,14 @@ public sealed class VaultConfigurationOptions
     public string Address { get; set; } = string.Empty;
     public string Token { get; set; } = string.Empty;
     public string KvMount { get; set; } = "secret";
+    public string PathPrefix { get; set; } = string.Empty;
 
     public bool IsValid() =>
         Uri.TryCreate(Address, UriKind.Absolute, out var address) &&
         (address.Scheme == Uri.UriSchemeHttps || (address.IsLoopback && address.Scheme == Uri.UriSchemeHttp)) &&
         !string.IsNullOrWhiteSpace(Token) &&
-        IsValidPath(KvMount);
+        IsValidPath(KvMount) &&
+        (string.IsNullOrWhiteSpace(PathPrefix) || IsValidPath(PathPrefix));
 
     public bool IsValidWhenConfigured() =>
         string.IsNullOrWhiteSpace(Address) && string.IsNullOrWhiteSpace(Token) || IsValid();
@@ -49,5 +51,5 @@ public sealed class VaultConfigurationOptions
     private static bool IsValidPath(string value) =>
         !string.IsNullOrWhiteSpace(value) &&
         value.Split('/', StringSplitOptions.RemoveEmptyEntries)
-            .All(segment => segment != "." && segment != "..");
+            .All(segment => segment is not ("." or ".."));
 }

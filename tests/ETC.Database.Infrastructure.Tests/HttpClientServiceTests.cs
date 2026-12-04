@@ -6,6 +6,7 @@ using ETC.Database.Infrastructure.Configurations;
 using ETC.Database.Infrastructure.DependencyInjection;
 using ETC.Database.Infrastructure.Http;
 using ETC.Database.Infrastructure.Vault;
+using ETC.Database.Vault;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -50,36 +51,15 @@ public sealed class HttpClientServiceTests
     }
 
     [Fact]
-    public async Task VaultTenantDatabaseRepository_UsesSharedHttpClientService_AndParsesSecret()
+    public async Task VaultTenantDatabaseRepository_UsesVaultReader_AndMapsTenantSecret()
     {
-        string? capturedToken = null;
-        Uri? capturedUri = null;
-
-        var factory = new StubHttpClientFactory(request =>
+        var reader = new StubVaultSecretReader(new TenantDatabaseVaultSecret
         {
-            capturedToken = request.Headers.TryGetValues("X-Vault-Token", out var values)
-                ? values.FirstOrDefault()
-                : null;
-            capturedUri = request.RequestUri;
-
-            const string payload = """
-                {
-                  "data": {
-                    "data": {
-                      "tenantCode": "TENANT_001",
-                      "connectionString": "Host=localhost;Port=5433;Database=tenant_001",
-                      "version": 3,
-                      "isActive": true,
-                      "updatedAt": "2026-12-03T00:00:00Z"
-                    }
-                  }
-                }
-                """;
-
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(payload, Encoding.UTF8, "application/json")
-            };
+            TenantCode = "TENANT_001",
+            ConnectionString = "Host=localhost;Port=5433;Database=tenant_001",
+            Version = 3,
+            IsActive = true,
+            UpdatedAt = DateTimeOffset.Parse("2026-12-03T00:00:00Z")
         });
 
         var options = new StaticOptionsMonitor<DatabaseCoreOptions>(new DatabaseCoreOptions
@@ -93,34 +73,28 @@ public sealed class HttpClientServiceTests
             }
         });
 
-        var httpLogger = new CapturingLogger<HttpClientService>();
         var vaultLogger = new CapturingLogger<VaultTenantDatabaseRepository>();
         var repository = new VaultTenantDatabaseRepository(
-            new HttpClientService(factory, httpLogger),
+            reader,
             options,
             vaultLogger);
         var configuration = await repository.GetAsync("TENANT_001", CancellationToken.None);
 
         Assert.Equal(TenantConfigurationSource.Vault, repository.Source);
-        Assert.Equal([VaultTenantDatabaseRepository.HttpClientName], factory.RequestedNames);
-        Assert.Equal("vault-token-123", capturedToken);
-        Assert.Equal("https://vault.local:8200/v1/secret/data/tenant-database/TENANT_001", capturedUri?.ToString());
+        Assert.Equal("tenant-database/TENANT_001", reader.RequestedPath);
         Assert.NotNull(configuration);
         Assert.Equal("TENANT_001", configuration!.TenantCode);
         Assert.Equal(3, configuration.Version);
         Assert.True(configuration.IsActive);
 
-        Assert.Contains(httpLogger.Entries, entry => entry.Level == LogLevel.Debug && entry.Message.Contains("Sending HTTP GET"));
-        Assert.Contains(httpLogger.Entries, entry => entry.Level == LogLevel.Debug && entry.Message.Contains("Received HTTP 200"));
         Assert.Contains(vaultLogger.Entries, entry => entry.Level == LogLevel.Debug && entry.Message.Contains("Loaded Vault configuration for tenant TENANT_001"));
-        Assert.DoesNotContain(httpLogger.Entries, entry => entry.Message.Contains("vault-token-123"));
-        Assert.DoesNotContain(vaultLogger.Entries, entry => entry.Message.Contains("vault-token-123") || entry.Message.Contains("Database=tenant_001"));
+        Assert.DoesNotContain(vaultLogger.Entries, entry => entry.Message.Contains("Database=tenant_001"));
     }
 
     [Fact]
     public async Task VaultTenantDatabaseRepository_ReturnsNull_WhenVaultReturnsNotFound()
     {
-        var factory = new StubHttpClientFactory(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        var reader = new StubVaultSecretReader(null);
         var options = new StaticOptionsMonitor<DatabaseCoreOptions>(new DatabaseCoreOptions
         {
             Vault = new VaultConfigurationOptions
@@ -130,16 +104,14 @@ public sealed class HttpClientServiceTests
             }
         });
 
-        var httpLogger = new CapturingLogger<HttpClientService>();
         var vaultLogger = new CapturingLogger<VaultTenantDatabaseRepository>();
         var repository = new VaultTenantDatabaseRepository(
-            new HttpClientService(factory, httpLogger),
+            reader,
             options,
             vaultLogger);
         var configuration = await repository.GetAsync("MISSING_TENANT", CancellationToken.None);
 
         Assert.Null(configuration);
-        Assert.Contains(httpLogger.Entries, entry => entry.Level == LogLevel.Warning && entry.Message.Contains("404"));
         Assert.Contains(vaultLogger.Entries, entry => entry.Level == LogLevel.Warning && entry.Message.Contains("MISSING_TENANT"));
     }
 
@@ -167,6 +139,18 @@ public sealed class HttpClientServiceTests
         {
             RequestedNames.Add(name);
             return new HttpClient(new StubHttpMessageHandler(responder), disposeHandler: true);
+        }
+    }
+
+    private sealed class StubVaultSecretReader(object? secret) : IVaultSecretReader
+    {
+        public string? RequestedPath { get; private set; }
+
+        public Task<T?> ReadTenantSecretAsync<T>(string secretPath, CancellationToken cancellationToken)
+            where T : class
+        {
+            RequestedPath = secretPath;
+            return Task.FromResult(secret as T);
         }
     }
 
